@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#030b27">
+<title>NEURAL FORM</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#030b27}
+  body{cursor:grab;user-select:none;-webkit-user-select:none}
+  body.dragging{cursor:grabbing}
+  #scene{display:block;width:100%;height:100%;touch-action:none;outline:none}
+  #loading{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:#030b27;color:rgba(146,207,255,.78);font:11px/1.5 ui-monospace,monospace;letter-spacing:.22em;transition:opacity .5s;pointer-events:none}
+  #loading.hidden{opacity:0}
+  #error{position:fixed;z-index:21;inset:auto 18px 112px;text-align:center;color:rgba(190,222,255,.78);font:11px/1.5 ui-monospace,monospace;letter-spacing:.08em;display:none;pointer-events:none;text-shadow:0 0 12px #168cff}
+
+  #music-panel{position:fixed;z-index:10;left:22px;bottom:20px;width:min(390px,calc(100vw - 32px));padding:13px 15px 12px;border:1px solid rgba(94,183,255,.28);border-radius:7px;background:rgba(3,13,39,.72);box-shadow:0 0 34px rgba(15,106,210,.12),inset 0 0 24px rgba(30,118,202,.06);backdrop-filter:blur(13px);-webkit-backdrop-filter:blur(13px);color:#c6eaff;font:10px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.09em}
+  .music-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;color:rgba(169,218,255,.72);font-size:9px;letter-spacing:.2em}
+  .music-state{display:flex;align-items:center;gap:7px;color:rgba(153,220,255,.58)}
+  .state-dot{width:5px;height:5px;border-radius:50%;background:#3b8bbd;box-shadow:0 0 8px #3b8bbd}
+  #music-panel.is-playing .state-dot{background:#87eaff;box-shadow:0 0 10px #58caff}
+  .music-main{display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px;align-items:center}
+  #play-toggle{height:38px;border:1px solid rgba(107,202,255,.54);border-radius:4px;background:rgba(24,100,164,.18);color:#bdeaff;font:10px ui-monospace,monospace;letter-spacing:.1em;cursor:pointer;transition:background .2s,border-color .2s}
+  #play-toggle:hover{background:rgba(34,133,210,.28);border-color:rgba(144,224,255,.86)}
+  #track-select{width:100%;height:30px;padding:0 8px;border:1px solid rgba(98,174,235,.25);border-radius:3px;outline:none;background:#071a3c;color:#d0edff;font:10px ui-monospace,monospace;letter-spacing:.025em}
+  #track-select option{background:#071a3c;color:#d0edff}
+  .volume-row{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;gap:9px;align-items:center;margin-top:11px;color:rgba(169,218,255,.66);font-size:9px}
+  #volume{width:100%;height:3px;margin:0;appearance:none;-webkit-appearance:none;border-radius:5px;outline:none;background:linear-gradient(90deg,#67caff 45%,rgba(91,160,218,.24) 45%);cursor:pointer}
+  #volume::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:10px;height:10px;border:1px solid #c9f1ff;border-radius:50%;background:#5ebdff;box-shadow:0 0 9px rgba(79,190,255,.8)}
+  #volume::-moz-range-thumb{width:9px;height:9px;border:1px solid #c9f1ff;border-radius:50%;background:#5ebdff;box-shadow:0 0 9px rgba(79,190,255,.8)}
+  #volume-value{text-align:right;font-variant-numeric:tabular-nums}
+  @media(max-width:600px){#music-panel{left:12px;bottom:12px;width:calc(100vw - 24px);padding:11px 12px}.music-head{margin-bottom:8px}#error{bottom:125px}}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="loading">LOADING NEURAL FORM</div>
+<div id="error">3D ASSETS COULD NOT BE LOADED. CHECK YOUR CONNECTION AND RELOAD.</div>
+
+<section id="music-panel" aria-label="Background music player">
+  <div class="music-head">
+    <span>NEURAL AUDIO</span>
+    <span class="music-state"><i class="state-dot"></i><span id="music-status">STANDBY</span></span>
+  </div>
+  <div class="music-main">
+    <button id="play-toggle" type="button" aria-label="Play background music">PLAY</button>
+    <select id="track-select" aria-label="Choose music track">
+      <option value="./audio/akira-yamaoka-no-one-loves-you.mp3">Akira Yamaoka — No One Loves You</option>
+      <option value="./audio/jesper-kyd-fast-ambience.mp3">Jesper Kyd — Fast Ambience</option>
+    </select>
+  </div>
+  <label class="volume-row" for="volume">
+    <span>VOLUME</span>
+    <input id="volume" type="range" min="0" max="1" step="0.01" value="0.45">
+    <span id="volume-value">45%</span>
+  </label>
+</section>
+<audio id="background-audio" preload="metadata" loop></audio>
+
+<script>
+  window.__assetsLoaded=false;
+  setTimeout(()=>{
+    if(!window.__assetsLoaded){
+      document.querySelector('#loading').classList.add('hidden');
+      document.querySelector('#error').style.display='block';
+    }
+  },45000);
+</script>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js"}}
+</script>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js';
+import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/loaders/GLTFLoader.js';
+import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/controls/OrbitControls.js';
+import { MeshoptDecoder } from 'https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/libs/meshopt_decoder.module.js';
+
+const canvas=document.querySelector('#scene');
+const loading=document.querySelector('#loading');
+const error=document.querySelector('#error');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.45));
+renderer.setSize(innerWidth,innerHeight,false);
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.16;
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x030b27);
+scene.fog=new THREE.FogExp2(0x030b27,.035);
+const camera=new THREE.PerspectiveCamera(34,innerWidth/innerHeight,.08,80);
+camera.position.set(.58,.47,3.25);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.target.set(0,.12,0);
+controls.enableDamping=true;
+controls.dampingFactor=.045;
+controls.rotateSpeed=.62;
+controls.zoomSpeed=.82;
+controls.enablePan=false;
+controls.minDistance=1.65;
+controls.maxDistance=7.5;
+controls.minPolarAngle=.035;
+controls.maxPolarAngle=Math.PI-.035;
+controls.mouseButtons.LEFT=THREE.MOUSE.ROTATE;
+controls.mouseButtons.RIGHT=THREE.MOUSE.ROTATE;
+controls.update();
+
+scene.add(new THREE.HemisphereLight(0x9fd7ff,0x07112f,1.6));
+const key=new THREE.DirectionalLight(0x9edbff,2.25);key.position.set(-2.8,3.4,4.8);scene.add(key);
+const rim=new THREE.DirectionalLight(0x176dff,2.1);rim.position.set(3.0,1.0,-3.4);scene.add(rim);
+const brainLight=new THREE.PointLight(0x36aaff,1.25,5);brainLight.position.set(0,.42,1.1);scene.add(brainLight);
+
+const assembly=new THREE.Group();scene.add(assembly);
+const loader=new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
+const HEAD_URL='./head.glb';
+// The brain asset is the same source already used by the supplied index (4) reference.
+const BRAIN_URL='https://cdn.mint.gg/owned-artifacts/3d9baedfa0048146c5822d10afe9e1b92935e15fc7d230970c889ad32eab848c';
+const loadGLB=url=>new Promise((resolve,reject)=>loader.load(url,g=>resolve(g),undefined,reject));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+// ---------- TRANSLUCENT CYAN HEAD SHELL ----------
+const headFill=new THREE.MeshBasicMaterial({
+  color:0x164d80,transparent:true,opacity:.14,depthWrite:false,
+  side:THREE.DoubleSide,blending:THREE.AdditiveBlending
+});
+const headWire=new THREE.MeshBasicMaterial({
+  color:0x78dfff,wireframe:true,transparent:true,opacity:.34,depthWrite:false,
+  side:THREE.DoubleSide,blending:THREE.AdditiveBlending
+});
+const headRim=new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,side:THREE.BackSide,blending:THREE.AdditiveBlending,
+  vertexShader:`varying vec3 vNormal;varying vec3 vView;void main(){vec4 mv=modelViewMatrix*vec4(position,1.0);vNormal=normalize(normalMatrix*normal);vView=normalize(-mv.xyz);gl_Position=projectionMatrix*mv;}`,
+  fragmentShader:`varying vec3 vNormal;varying vec3 vView;void main(){float edge=pow(1.0-max(dot(normalize(vNormal),normalize(vView)),0.0),2.15);gl_FragColor=vec4(0.30,0.78,1.0,edge*.86);}`
+});
+
+function setupHead(gltf){
+  const root=gltf.scene;
+  root.updateMatrixWorld(true);
+  const bounds=new THREE.Box3().setFromObject(root);
+  const size=bounds.getSize(new THREE.Vector3());
+  const center=bounds.getCenter(new THREE.Vector3());
+  // Match the former shell height and center so the existing brain placement stays inside it.
+  const targetHeight=1.218;
+  const s=targetHeight/Math.max(size.y,.0001);
+  root.scale.setScalar(s);
+  root.position.set(-center.x*s,.109-center.y*s,-center.z*s);
+  const headParts=[];
+  root.traverse(obj=>{if(obj.isMesh)headParts.push(obj);});
+  for(const obj of headParts){
+    obj.frustumCulled=false;
+    obj.material=headFill;
+    const wire=new THREE.Mesh(obj.geometry,headWire);
+    wire.name='cyan-wire-contour';
+    wire.renderOrder=3;
+    wire.frustumCulled=false;
+    obj.add(wire);
+    const rimMesh=new THREE.Mesh(obj.geometry,headRim);
+    rimMesh.name='head-silhouette-glow';
+    rimMesh.scale.setScalar(1.002);
+    rimMesh.renderOrder=2;
+    rimMesh.frustumCulled=false;
+    obj.add(rimMesh);
+    obj.renderOrder=1;
+  }
+  assembly.add(root);
+  root.updateMatrixWorld(true);
+}
+
+// ---------- BRAIN + FIRING SYNAPSES (from the supplied index files) ----------
+let brainMeshes=[];
+let nodePoints=null,networkLines=null,pulsePoints=null;
+let nodeLocal=[],networkPairs=[],pulseData=[];
+
+function setupBrain(gltf){
+  const root=gltf.scene;
+  const box=new THREE.Box3().setFromObject(root);
+  const size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());
+  // Fit the brain into the upper cavity of the transparent head.
+  const T={w:.60,h:.40,d:.70,cx:0,cy:.485,cz:-.07};
+  const s0=Math.cbrt((T.w*T.h*T.d)/(size.x*size.y*size.z));
+  const f=(t,s)=>clamp(t/(s*s0),.8,1.25);
+  const sx=s0*f(T.w,size.x),sy=s0*f(T.h,size.y),sz=s0*f(T.d,size.z);
+  root.scale.set(sx,sy,sz);
+  root.position.set(T.cx-center.x*sx,T.cy-center.y*sy,T.cz-center.z*sz);
+  root.traverse(obj=>{
+    if(!obj.isMesh)return;
+    obj.frustumCulled=false;
+    brainMeshes.push(obj);
+    const mats=Array.isArray(obj.material)?obj.material:[obj.material];
+    for(const m of mats){
+      if(m.color)m.color.set(0xf0d2d7);
+      if('roughness' in m)m.roughness=.72;
+      if('metalness' in m)m.metalness=.025;
+      if('emissive' in m){m.emissive.set(0x260d25);m.emissiveIntensity=.16;}
+      m.needsUpdate=true;
+    }
+  });
+  assembly.add(root);
+  root.updateMatrixWorld(true);
+  makeSynapses();
+}
+
+function sampleSurface(mesh){
+  const geo=mesh.geometry,pos=geo.attributes.position,ind=geo.index;
+  const triCount=ind?ind.count/3:pos.count/3;
+  const triIndex=Math.floor(Math.random()*triCount)*3;
+  const ia=ind?ind.getX(triIndex):triIndex;
+  const ib=ind?ind.getX(triIndex+1):triIndex+1;
+  const ic=ind?ind.getX(triIndex+2):triIndex+2;
+  const a=new THREE.Vector3().fromBufferAttribute(pos,ia);
+  const b=new THREE.Vector3().fromBufferAttribute(pos,ib);
+  const c=new THREE.Vector3().fromBufferAttribute(pos,ic);
+  let u=Math.random(),v=Math.random();if(u+v>1){u=1-u;v=1-v;}
+  const p=a.multiplyScalar(1-u-v).add(b.multiplyScalar(u)).add(c.multiplyScalar(v));
+  p.applyMatrix4(mesh.matrixWorld);
+  return assembly.worldToLocal(p);
+}
+
+function makeSynapses(){
+  const count=1000;
+  const meshes=brainMeshes.filter(m=>m.geometry&&m.geometry.attributes.position);
+  if(!meshes.length)return;
+  const weights=meshes.map(m=>m.geometry.index?m.geometry.index.count/3:m.geometry.attributes.position.count/3);
+  const total=weights.reduce((a,b)=>a+b,0);
+  nodeLocal=[];
+  for(let i=0;i<count;i++){
+    let r=Math.random()*total,mesh=meshes[0];
+    for(let j=0;j<meshes.length;j++){r-=weights[j];if(r<=0){mesh=meshes[j];break;}}
+    nodeLocal.push(sampleSurface(mesh));
+  }
+  const edges=new Set();networkPairs=[];
+  for(let i=0;i<count;i++){
+    const best=[];
+    for(let j=0;j<count;j++){
+      if(i===j)continue;
+      const d=nodeLocal[i].distanceToSquared(nodeLocal[j]);
+      if(d>.075*.075)continue;
+      let inserted=false;
+      for(let k=0;k<best.length;k++){if(d<best[k].d){best.splice(k,0,{j,d});inserted=true;break;}}
+      if(!inserted&&best.length<3)best.push({j,d});
+      if(best.length>3)best.length=3;
+    }
+    for(const b of best){const a=Math.min(i,b.j),c=Math.max(i,b.j),key=a+':'+c;if(!edges.has(key)){edges.add(key);networkPairs.push([a,c]);}}
+  }
+  const linePositions=new Float32Array(networkPairs.length*6);
+  for(let i=0;i<networkPairs.length;i++){
+    const a=nodeLocal[networkPairs[i][0]],b=nodeLocal[networkPairs[i][1]],o=i*6;
+    linePositions.set([a.x,a.y,a.z,b.x,b.y,b.z],o);
+  }
+  const lg=new THREE.BufferGeometry();lg.setAttribute('position',new THREE.BufferAttribute(linePositions,3));
+  networkLines=new THREE.LineSegments(lg,new THREE.LineBasicMaterial({color:0x36baff,transparent:true,opacity:.24,depthWrite:false,blending:THREE.AdditiveBlending}));
+  assembly.add(networkLines);
+
+  const ppos=new Float32Array(count*3),phase=new Float32Array(count),size=new Float32Array(count),rate=new Float32Array(count);
+  for(let i=0;i<count;i++){const p=nodeLocal[i];ppos.set([p.x,p.y,p.z],i*3);phase[i]=Math.random()*Math.PI*2;size[i]=.035+Math.random()*.04;rate[i]=1.8+Math.random()*4.8;}
+  const pg=new THREE.BufferGeometry();pg.setAttribute('position',new THREE.BufferAttribute(ppos,3));pg.setAttribute('aPhase',new THREE.BufferAttribute(phase,1));pg.setAttribute('aSize',new THREE.BufferAttribute(size,1));pg.setAttribute('aRate',new THREE.BufferAttribute(rate,1));
+  const nodeMaterial=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    uniforms:{uTime:{value:0}},
+    vertexShader:`attribute float aPhase;attribute float aSize;attribute float aRate;uniform float uTime;varying float vPulse;void main(){vPulse=.16+.84*(.5+.5*sin(uTime*aRate+aPhase));vec4 mv=modelViewMatrix*vec4(position,1.0);gl_PointSize=aSize*(.9+1.7*vPulse)*(310.0/max(1.0,-mv.z));gl_Position=projectionMatrix*mv;}`,
+    fragmentShader:`varying float vPulse;void main(){float d=length(gl_PointCoord-.5);float halo=1.0-smoothstep(.13,.5,d);vec3 c=mix(vec3(.10,.55,1.0),vec3(.82,.97,1.0),vPulse);gl_FragColor=vec4(c,halo*(.28+.72*vPulse));}`
+  });
+  nodePoints=new THREE.Points(pg,nodeMaterial);assembly.add(nodePoints);
+
+  pulseData=[];
+  for(let i=0;i<165;i++){
+    const pair=networkPairs[Math.floor(Math.random()*networkPairs.length)];
+    if(pair)pulseData.push({a:pair[0],b:pair[1],t:Math.random(),speed:.24+Math.random()*.72});
+  }
+  const pulsePosition=new Float32Array(pulseData.length*3);
+  const pulseGeo=new THREE.BufferGeometry();pulseGeo.setAttribute('position',new THREE.BufferAttribute(pulsePosition,3));
+  pulsePoints=new THREE.Points(pulseGeo,new THREE.PointsMaterial({color:0xd6f9ff,size:.035,transparent:true,opacity:.98,blending:THREE.AdditiveBlending,depthWrite:false,sizeAttenuation:true}));
+  assembly.add(pulsePoints);
+}
+
+// Sparse stars, matching the original dark-blue scene.
+const starsGeo=new THREE.BufferGeometry(),starPos=[];
+for(let i=0;i<260;i++){
+  const a=Math.random()*Math.PI*2,r=5+Math.random()*12;
+  starPos.push(Math.cos(a)*r,(Math.random()-.5)*12,Math.sin(a)*r-4);
+}
+starsGeo.setAttribute('position',new THREE.Float32BufferAttribute(starPos,3));
+const stars=new THREE.Points(starsGeo,new THREE.PointsMaterial({color:0x3a8bdc,size:.012,transparent:true,opacity:.34,depthWrite:false}));scene.add(stars);
+
+let rollPointer=null,lastRollX=0;
+canvas.addEventListener('pointerdown',e=>{
+  if(e.shiftKey&&e.button===0){rollPointer=e.pointerId;lastRollX=e.clientX;controls.enabled=false;canvas.setPointerCapture(e.pointerId);document.body.classList.add('dragging');e.preventDefault();e.stopImmediatePropagation();}
+},true);
+canvas.addEventListener('pointermove',e=>{
+  if(rollPointer!==e.pointerId)return;
+  const dx=e.clientX-lastRollX;lastRollX=e.clientX;
+  const axis=new THREE.Vector3().subVectors(camera.position,controls.target).normalize();
+  camera.up.applyAxisAngle(axis,dx*.008);camera.lookAt(controls.target);
+},true);
+function endRoll(){if(rollPointer!==null){rollPointer=null;controls.enabled=true;document.body.classList.remove('dragging');}}
+canvas.addEventListener('pointerup',endRoll,true);canvas.addEventListener('pointercancel',endRoll,true);
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('dblclick',()=>{camera.up.set(0,1,0);camera.position.set(.58,.47,3.25);controls.target.set(0,.12,0);controls.update();});
+
+function resize(){const w=innerWidth,h=innerHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.45));}
+addEventListener('resize',resize,{passive:true});
+const clock=new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),.04),t=clock.elapsedTime;
+  controls.update();
+  if(nodePoints)nodePoints.material.uniforms.uTime.value=t;
+  if(pulsePoints&&nodeLocal.length){
+    const attr=pulsePoints.geometry.attributes.position;
+    for(let i=0;i<pulseData.length;i++){
+      const p=pulseData[i];p.t+=dt*p.speed;
+      if(p.t>1){p.t=0;const pair=networkPairs[Math.floor(Math.random()*networkPairs.length)];if(pair){p.a=pair[0];p.b=pair[1];}}
+      const a=nodeLocal[p.a],b=nodeLocal[p.b];
+      attr.setXYZ(i,a.x+(b.x-a.x)*p.t,a.y+(b.y-a.y)*p.t,a.z+(b.z-a.z)*p.t);
+    }
+    attr.needsUpdate=true;
+  }
+  renderer.render(scene,camera);
+}
+animate();
+
+// Load the local head and the existing brain asset independently: the head can still render
+// and show an actionable error if the remote brain source is temporarily unavailable.
+Promise.allSettled([loadGLB(HEAD_URL),loadGLB(BRAIN_URL)]).then(results=>{
+  const [headResult,brainResult]=results;
+  if(headResult.status==='rejected')throw headResult.reason;
+  setupHead(headResult.value);
+  if(brainResult.status==='fulfilled')setupBrain(brainResult.value);
+  else{
+    console.error('Brain asset failed to load:',brainResult.reason);
+    error.textContent='BRAIN MODEL COULD NOT BE LOADED. CHECK THE BRAIN CDN CONNECTION.';
+    error.style.display='block';
+  }
+  window.__assetsLoaded=true;
+  loading.classList.add('hidden');
+  setTimeout(()=>loading.remove(),700);
+}).catch(err=>{
+  console.error('Neural Form asset load failed:',err);
+  window.__assetsLoaded=true;
+  loading.classList.add('hidden');
+  error.textContent='HEAD MODEL COULD NOT BE LOADED. CHECK head.glb AND RELOAD.';
+  error.style.display='block';
+});
+</script>
+<script>
+(() => {
+  const panel=document.querySelector('#music-panel');
+  const audio=document.querySelector('#background-audio');
+  const play=document.querySelector('#play-toggle');
+  const select=document.querySelector('#track-select');
+  const volume=document.querySelector('#volume');
+  const volumeValue=document.querySelector('#volume-value');
+  const status=document.querySelector('#music-status');
+  audio.src=select.value;
+  audio.volume=Number(volume.value);
+
+  const paintVolume=()=>{
+    const pct=Math.round(audio.volume*100);
+    volumeValue.textContent=pct+'%';
+    volume.style.background=`linear-gradient(90deg,#67caff ${pct}%,rgba(91,160,218,.24) ${pct}%)`;
+  };
+  const paintState=()=>{
+    const playing=!audio.paused;
+    panel.classList.toggle('is-playing',playing);
+    play.textContent=playing?'PAUSE':'PLAY';
+    play.setAttribute('aria-label',playing?'Pause background music':'Play background music');
+    status.textContent=playing?'PLAYING':'STANDBY';
+  };
+  play.addEventListener('click',async()=>{
+    if(audio.paused){
+      try{await audio.play();}
+      catch(err){status.textContent='PLAYBACK BLOCKED';console.warn('Audio playback was blocked:',err);}
+    }else audio.pause();
+    paintState();
+  });
+  audio.addEventListener('play',paintState);
+  audio.addEventListener('pause',paintState);
+  select.addEventListener('change',async()=>{
+    const wasPlaying=!audio.paused;
+    audio.src=select.value;
+    audio.load();
+    if(wasPlaying){try{await audio.play();}catch(err){status.textContent='PRESS PLAY';}}
+    paintState();
+  });
+  volume.addEventListener('input',()=>{audio.volume=Number(volume.value);paintVolume();});
+  paintVolume();paintState();
+})();
+</script>
+</body>
+</html>
